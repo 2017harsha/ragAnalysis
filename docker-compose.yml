@@ -1,0 +1,57 @@
+# RAG Parameter Lab: prototype deployment.
+#   1. Copy .env.example to .env and fill in SECRET_KEY and ENCRYPTION_KEY.
+#   2. docker compose up -d --build
+# Only the proxy publishes ports. The backend keeps every session in memory,
+# so it must run as exactly one container with one worker: do not scale it.
+
+services:
+  backend:
+    build: ./backEnd
+    restart: unless-stopped
+    read_only: true            # no disk writes: uploads, keys and reports stay in memory
+    tmpfs:
+      - /tmp:size=16m          # memory-backed, in case a library needs scratch space
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-30}
+      SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-8}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      MAX_DOCUMENTS_PER_SESSION: ${MAX_DOCUMENTS_PER_SESSION:-3}
+      COMPANY_ANTHROPIC_KEY: ${COMPANY_ANTHROPIC_KEY:-}
+      COMPANY_OPENAI_KEY: ${COMPANY_OPENAI_KEY:-}
+      COMPANY_GEMINI_KEY: ${COMPANY_GEMINI_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    expose: ["8000"]           # reachable only from the proxy on the compose network
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 1536m
+
+  proxy:
+    build:
+      context: .
+      dockerfile: deploy/proxy.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Caddy's own TLS certificates only; no user data is stored here.
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

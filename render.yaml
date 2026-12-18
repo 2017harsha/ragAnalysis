@@ -1,0 +1,37 @@
+# Render Blueprint: New → Blueprint → pick this repo.
+# One free web service runs the whole app (frontend + API) from ./Dockerfile.
+# Free plan limits: 512 MB RAM, sleeps after 15 min idle (waking takes ~1 min
+# and ends all sessions, which live in memory).
+services:
+  - type: web
+    name: rag-parameter-lab
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      # Kept low for the 512 MB free instance.
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: MAX_DOCUMENTS_PER_SESSION
+        value: "3"
+      - key: SESSION_IDLE_MINUTES
+        value: "30"
+      - key: SESSION_MAX_HOURS
+        value: "8"
+      # Optional shared keys, used when a user has not entered their own.
+      # Set them in the Render dashboard; never commit them.
+      - key: COMPANY_OPENAI_KEY
+        sync: false
+      - key: COMPANY_ANTHROPIC_KEY
+        sync: false
+      - key: COMPANY_GEMINI_KEY
+        sync: false

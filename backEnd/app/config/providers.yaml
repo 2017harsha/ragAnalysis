@@ -1,0 +1,113 @@
+# Providers, models and capabilities.
+# Edit this file to add or remove models; restart the backend to load changes.
+#
+# Prices are USD per 1 million tokens. They are left empty on purpose:
+# fill them in from each provider's current price page to see cost estimates.
+# When a price is empty the app shows the cost as "n/a".
+
+providers:
+  demo:
+    label: Demo (offline)
+    description: No key needed. Answers by quoting the best-matching passages.
+    needs_key: false
+    capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    models:
+      - id: demo-extractive
+        label: Demo extractive answerer
+        context_window: 200000
+        max_output_tokens: 4096
+        price_in: 0
+        price_out: 0
+
+  anthropic:
+    label: Anthropic
+    description: Claude models
+    needs_key: true
+    # Some newer Claude models accept temperature or top_p, not both.
+    # The adapter sends top_p only when it is below 1.0.
+    capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    models:
+      - id: claude-sonnet-5-5
+        label: Claude Sonnet 5.5
+        context_window: 200000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: claude-opus-5-5
+        label: Claude Opus 5.5
+        context_window: 200000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: claude-haiku-5-5
+        label: Claude Haiku 5.5
+        context_window: 200000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+
+  openai:
+    label: OpenAI
+    description: GPT models
+    needs_key: true
+    capabilities: [temperature, top_p, max_tokens, stream]
+    models:
+      - id: gpt-4.1
+        label: GPT-4.1
+        context_window: 128000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: gpt-4.1-mini
+        label: GPT-4.1 mini
+        context_window: 128000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+
+  gemini:
+    label: Google Gemini
+    description: Gemini models
+    needs_key: true
+    capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    models:
+      - id: gemini-2.5-flash
+        label: Gemini 2.5 Flash
+        context_window: 1000000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: gemini-2.5-pro
+        label: Gemini 2.5 Pro
+        context_window: 1000000
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+
+  ollama:
+    label: Ollama
+    description: Local, private
+    needs_key: false
+    capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    models:
+      - id: llama3.1
+        label: Llama 3.1 (local)
+        context_window: 128000
+        max_output_tokens: 4096
+        price_in: 0
+        price_out: 0
+
+# Embedding models. "local" needs no key and runs in the backend process.
+embeddings:
+  - id: "local:hashing-1024"
+    label: Local hashing (offline, no key)
+    provider: local
+  - id: "openai:text-embedding-3-small"
+    label: OpenAI text-embedding-3-small
+    provider: openai
+  - id: "gemini:text-embedding-004"
+    label: Gemini text-embedding-004
+    provider: gemini
+  - id: "ollama:nomic-embed-text"
+    label: Ollama nomic-embed-text (local)
+    provider: ollama

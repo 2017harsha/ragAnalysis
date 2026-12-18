@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-brand: #3b4cca;
+  --color-brand-dark: #2a389e;
+  --color-brand-soft: #eef0fb;
+  --color-page: #f6f7f9;
+  --color-line: #e5e7eb;
+  --color-ink: #111827;
+  --color-muted: #6b7280;
+}
+
+body { @apply bg-page text-ink font-sans antialiased; }
+
+@utility card { @apply bg-white border border-line rounded-[14px]; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 h-10 text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed; }
+@utility btn-primary { @apply btn bg-brand text-white hover:bg-brand-dark; }
+@utility btn-dark { @apply btn bg-ink text-white hover:bg-black; }
+@utility btn-ghost { @apply btn bg-white border border-line text-ink hover:bg-gray-50; }
+@utility btn-danger { @apply btn bg-white border border-red-200 text-red-600 hover:bg-red-50; }
+@utility input { @apply w-full h-10 rounded-lg border border-line bg-white px-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20; }
+@utility label { @apply block text-sm font-medium text-ink mb-1.5; }
+@utility chip { @apply inline-flex items-center gap-1 rounded-full bg-brand-soft text-brand text-xs font-medium px-2.5 py-1; }
+
+input[type="range"] { accent-color: var(--color-brand); }
