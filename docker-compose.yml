@@ -25,6 +25,7 @@ services:
       COMPANY_ANTHROPIC_KEY: ${COMPANY_ANTHROPIC_KEY:-}
       COMPANY_OPENAI_KEY: ${COMPANY_OPENAI_KEY:-}
       COMPANY_GEMINI_KEY: ${COMPANY_GEMINI_KEY:-}
+      COMPANY_GROQ_KEY: ${COMPANY_GROQ_KEY:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     expose: ["8000"]           # reachable only from the proxy on the compose network
     deploy:

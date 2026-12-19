@@ -40,7 +40,7 @@ export default function Agents({ s }: { s: AppState }) {
       <PageHeader step={3} title="AI agents & keys" subtitle="Pick the model that answers your questions. Keys are encrypted in memory for this session and never shown again; only the last 4 characters are displayed."
         action={<button className="btn-primary" disabled={!s.docs.some((d) => d.status === "ready")} onClick={() => s.go("chat")}>Next: Chat test →</button>} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6" role="radiogroup" aria-label="Provider">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 mb-6" role="radiogroup" aria-label="Provider">
         {s.catalog.providers.map((p) => {
           const on = p.id === cfg.provider;
           const k = s.keys[p.id];

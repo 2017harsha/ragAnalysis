@@ -323,6 +323,15 @@ class GeminiProvider(Provider):
         return np.array([e["values"] for e in resp.json()["embeddings"]], dtype=np.float32)
 
 
+class GroqProvider(OpenAIProvider):
+    """Groq serves an OpenAI-compatible chat API. It has no embeddings endpoint."""
+    name = "groq"
+    base = "https://api.groq.com/openai/v1"
+
+    async def embed(self, texts: list[str], model: str) -> np.ndarray:
+        return await Provider.embed(self, texts, model)
+
+
 class OllamaProvider(Provider):
     name = "ollama"
 
@@ -372,6 +381,7 @@ ADAPTERS: dict[str, type[Provider]] = {
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
     "gemini": GeminiProvider,
+    "groq": GroqProvider,
     "ollama": OllamaProvider,
 }
 
@@ -379,7 +389,7 @@ ADAPTERS: dict[str, type[Provider]] = {
 def company_key(provider: str) -> str:
     s = get_settings()
     return {"openai": s.company_openai_key, "anthropic": s.company_anthropic_key,
-            "gemini": s.company_gemini_key}.get(provider, "")
+            "gemini": s.company_gemini_key, "groq": s.company_groq_key}.get(provider, "")
 
 
 def get_provider(name: str, key: str | None) -> Provider:

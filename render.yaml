@@ -35,3 +35,5 @@ services:
         sync: false
       - key: COMPANY_GEMINI_KEY
         sync: false
+      - key: COMPANY_GROQ_KEY
+        sync: false
