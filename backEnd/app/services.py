@@ -8,7 +8,7 @@ import logging
 from fastapi import HTTPException
 
 from .ingest import chunk_pages, embed_texts
-from .providers import ProviderError, company_key, get_provider
+from .providers import ProviderError, catalog, company_key, get_provider, model_info
 from .security import fernet
 from .store import Document, SessionData
 
@@ -36,6 +36,48 @@ def key_source(session: SessionData, provider: str) -> str | None:
     if company_key(provider):
         return "company"
     return None
+
+
+MODEL_CACHE_SECONDS = 600
+
+
+def _merge_with_catalog(provider: str, live: list[dict]) -> list[dict]:
+    """Live models, with price and limits from providers.yaml where it knows the model.
+    Models listed in providers.yaml come first, in that order."""
+    known = {m["id"]: i for i, m in enumerate(catalog()["providers"][provider]["models"])}
+    out = []
+    for m in live:
+        info = model_info(provider, m["id"]) or {}
+        out.append({"id": m["id"], "label": info.get("label") or m.get("label") or m["id"],
+                    "context_window": info.get("context_window") or m.get("context_window") or 100000,
+                    "max_output_tokens": info.get("max_output_tokens") or min(m.get("max_output_tokens") or 4096, 4096),
+                    "price_in": info.get("price_in"), "price_out": info.get("price_out")})
+    return sorted(out, key=lambda m: (known.get(m["id"], len(known)), m["label"].lower()))
+
+
+async def live_models(session: SessionData, provider: str, key: str | None = None,
+                      refresh: bool = False) -> list[dict] | None:
+    """Models the provider says this key can use now (cached 10 minutes per session).
+    None when the provider has no models API. Raises ProviderError."""
+    import time
+
+    cached = session.model_cache.get(provider)
+    if cached and not refresh and key is None and time.time() - cached["at"] < MODEL_CACHE_SECONDS:
+        return cached["models"]
+    live = await get_provider(provider, key if key is not None else key_for(session, provider)).list_models()
+    if live is None:
+        return None
+    models = _merge_with_catalog(provider, live)
+    session.model_cache[provider] = {"at": time.time(), "models": models}
+    return models
+
+
+def session_model_info(session: SessionData, provider: str, model: str) -> dict | None:
+    """Model details from the live list fetched for this session, else providers.yaml."""
+    for m in (session.model_cache.get(provider) or {}).get("models", []):
+        if m["id"] == model:
+            return m
+    return model_info(provider, model)
 
 
 def api_error(status: int, code: str, message: str, **extra) -> HTTPException:

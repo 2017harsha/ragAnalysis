@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, ApiError } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, type ModelList } from "../api";
 import type { AppState } from "../App";
 import { Badge, Banner, PageHeader, Spinner } from "../ui";
 
@@ -9,6 +9,35 @@ export default function Agents({ s }: { s: AppState }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<"" | "save" | "test" | "delete">("");
   const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [list, setList] = useState<ModelList | null>(null);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelNote, setModelNote] = useState("");
+  const cfgRef = useRef(s.cfg);
+  cfgRef.current = s.cfg;
+
+  // Ask the provider which models this key can use right now, so the dropdown
+  // never offers a model that has been retired or that the key cannot reach.
+  const pid = s.cfg?.config.provider;
+  const keySig = pid ? JSON.stringify(s.keys[pid] ?? null) : "";
+  const loadModels = useCallback(async (refresh = false) => {
+    if (!pid) return;
+    setLoadingModels(true);
+    try {
+      const r = await api.models(pid, refresh);
+      if (cfgRef.current?.config.provider !== pid) return;
+      setList(r);
+      const current = cfgRef.current?.config.model;
+      if (r.source === "live" && r.models.length && !r.models.some((m) => m.id === current)) {
+        s.setCfg(await api.putConfig({ model: r.models[0].id }));
+        setModelNote(`${current} is not available to this key, so ${r.models[0].label} is selected instead.`);
+      }
+    } catch {
+      setList(null);
+    } finally { setLoadingModels(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid, keySig]);
+  useEffect(() => { setList(null); setModelNote(""); loadModels(); }, [loadModels]);
+
   if (!s.cfg || !s.catalog) return <div className="text-muted text-sm">Loading…</div>;
 
   const cfg = s.cfg.config;
@@ -21,11 +50,20 @@ export default function Agents({ s }: { s: AppState }) {
     try { s.setCfg(await api.putConfig({ provider: pid, model: p.models[0].id })); }
     catch (e) { setMsg({ tone: "error", text: e instanceof ApiError ? e.message : "Could not switch provider." }); }
   };
-  const setModel = async (model: string) => s.setCfg(await api.putConfig({ model }));
+  const setModel = async (model: string) => { setModelNote(""); s.setCfg(await api.putConfig({ model })); };
+  const options = list?.models ?? prov.models.map((m) => ({ id: m.id, label: m.label, price_in: m.priced ? 0 : null }));
+  if (!options.some((m) => m.id === cfg.model)) options.unshift({ id: cfg.model, label: cfg.model, price_in: null });
+  const priced = options.find((m) => m.id === cfg.model)?.price_in != null;
+  const checked = list?.checked_at ? new Date(list.checked_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const listNote = loadingModels ? "Checking which models are available…"
+    : list?.source === "live" ? `${list.models.length} models available ${prov.needs_key ? "to your key" : "on this machine"}, from ${prov.label}'s live model list · checked ${checked}.`
+    : list?.reason === "no_key" ? "Showing the default list. Save your key to load the models your key can actually use."
+    : list?.message ? `Could not load the live model list (${list.message}). Showing the default list.`
+    : "";
   const run = async (kind: "save" | "test" | "delete") => {
     setBusy(kind); setMsg(null);
     try {
-      if (kind === "save") { const r = await api.putKey(prov.id, key); setKey(""); setMsg({ tone: "ok", text: `Key ending ${r.last4} works (${r.latency_ms} ms). It is held for this session only.` }); }
+      if (kind === "save") { const r = await api.putKey(prov.id, key); setKey(""); setMsg({ tone: "ok", text: `Key ending ${r.last4} works (${r.latency_ms} ms)${r.model_count ? `: ${r.model_count} models available to it` : ""}. It is held for this session only.` }); }
       if (kind === "test") { const r = await api.testKey(prov.id); setMsg({ tone: "ok", text: `Connection OK · ${r.latency_ms} ms` }); }
       if (kind === "delete") { await api.deleteKey(prov.id); setMsg({ tone: "ok", text: "Key removed from the session." }); }
       await s.refreshKeys();
@@ -62,9 +100,14 @@ export default function Agents({ s }: { s: AppState }) {
         <section className="card p-6">
           <h2 className="font-semibold mb-5">{prov.label} settings</h2>
           <label className="label" htmlFor="model">Model</label>
-          <select id="model" className="input mb-5" value={cfg.model} onChange={(e) => setModel(e.target.value)}>
-            {prov.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          <select id="model" className="input" value={cfg.model} disabled={loadingModels} onChange={(e) => setModel(e.target.value)}>
+            {options.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
           </select>
+          <div className="flex items-start justify-between gap-3 mt-2 mb-5">
+            <p className="text-xs text-muted" aria-live="polite">{listNote}</p>
+            {list?.source === "live" && <button className="text-xs text-brand hover:underline shrink-0" disabled={loadingModels} onClick={() => loadModels(true)}>Refresh list</button>}
+          </div>
+          {modelNote && <div className="mb-5"><Banner tone="info">{modelNote}</Banner></div>}
 
           {prov.needs_key ? (
             <>
@@ -103,8 +146,9 @@ export default function Agents({ s }: { s: AppState }) {
               );
             })}
           </ul>
-          {prov.id === "anthropic" && <p className="text-xs text-muted mt-4">Claude: top-p is sent only when it is below 1.0; otherwise temperature is sent.</p>}
-          {!prov.models.find((m) => m.id === cfg.model)?.priced && <p className="text-xs text-muted mt-4">No price is set for this model in providers.yaml, so cost shows as n/a.</p>}
+          {prov.id === "anthropic" && <p className="text-xs text-muted mt-4">Current Claude models reject temperature, top-p and top-k and always think first, so the app sends none of them and asks for low thinking effort.</p>}
+          {prov.id === "openai" && <p className="text-xs text-muted mt-4">GPT-5 and later reason before answering and reject temperature and top-p, so the app asks for low reasoning effort instead. GPT-4.x models still get temperature and top-p.</p>}
+          {!priced && <p className="text-xs text-muted mt-4">No price is set for this model in providers.yaml, so cost shows as n/a.</p>}
         </section>
       </div>
     </>

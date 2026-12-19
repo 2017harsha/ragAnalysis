@@ -14,12 +14,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import report_pdf
 from .ingest import IngestError, embed_texts, extract, retrieve, sniff
-from .providers import (ChatParams, ProviderError, catalog, estimate_cost, estimate_tokens, get_provider,
-                        model_info)
+from .providers import (ChatParams, ProviderError, catalog, estimate_cost, estimate_tokens, get_provider)
 from .rag_config import DEFAULT_SYSTEM_PROMPT, RagConfig
 from .security import clear_session_cookie, csrf_check, fernet, get_session, read_sid, set_session_cookie
-from .services import (api_error, audit, complete_text, index_document, key_for, key_source, parse_json,
-                       provider_http_error, spawn)
+from .services import (api_error, audit, complete_text, index_document, key_for, key_source, live_models,
+                       parse_json, provider_http_error, session_model_info, spawn)
 from .settings import get_settings
 from .store import Document, Message, Report, SessionData, new_id, store
 
@@ -216,11 +215,11 @@ def _apply_config(s: SessionData, new: RagConfig) -> dict:
     cat = catalog()
     if new.provider not in cat["providers"]:
         raise api_error(422, "invalid_provider", f"Unknown provider: {new.provider}")
-    if not model_info(new.provider, new.model):
-        raise api_error(422, "invalid_model", f"{new.model} is not a {new.provider} model in providers.yaml.")
+    info = session_model_info(s, new.provider, new.model)
+    if not info:
+        raise api_error(422, "invalid_model", f"{new.model} is not an available {new.provider} model.")
     if new.embedding_model not in {e["id"] for e in cat["embeddings"]}:
         raise api_error(422, "invalid_embedding_model", f"Unknown embedding model: {new.embedding_model}")
-    info = model_info(new.provider, new.model)
     if new.max_tokens > info.get("max_output_tokens", 4096):
         new = new.model_copy(update={"max_tokens": info["max_output_tokens"]})
     old = s.config
@@ -288,21 +287,45 @@ async def put_key(provider: str, body: KeyBody, s: SessionData = Depends(get_ses
     if not pinfo or not pinfo.get("needs_key"):
         raise api_error(400, "no_key_needed", "This provider does not use an API key.")
     key = body.key.strip()
-    model = s.config.model if s.config.provider == provider else pinfo["models"][0]["id"]
     started = time.perf_counter()
     try:
-        await get_provider(provider, key).test(model)
+        # Listing models checks the key without depending on any one model existing.
+        models = await live_models(s, provider, key=key)
+        if models is None:
+            await get_provider(provider, key).test(pinfo["models"][0]["id"])
     except ProviderError as e:
         raise provider_http_error(e)
     s.keys[provider] = {"token": fernet().encrypt(key.encode()), "last4": key[-4:]}
     audit(s, "key_set", provider=provider)
-    return {"provider": provider, "last4": key[-4:], "source": "session",
+    return {"provider": provider, "last4": key[-4:], "source": "session", "model_count": len(models or []),
             "latency_ms": int((time.perf_counter() - started) * 1000)}
+
+
+@router.get("/session/providers/{provider}/models")
+async def provider_models(provider: str, refresh: bool = False, s: SessionData = Depends(get_session)):
+    """Models for the dropdown: the provider's live list when we can fetch it,
+    otherwise the default list from providers.yaml."""
+    pinfo = catalog()["providers"].get(provider)
+    if not pinfo:
+        raise api_error(404, "not_found", "Unknown provider.")
+    defaults = [{"id": m["id"], "label": m.get("label", m["id"]), "context_window": m.get("context_window"),
+                 "max_output_tokens": m.get("max_output_tokens", 4096), "price_in": m.get("price_in"),
+                 "price_out": m.get("price_out")} for m in pinfo["models"]]
+    if pinfo.get("needs_key") and not key_for(s, provider):
+        return {"source": "default", "reason": "no_key", "models": defaults}
+    try:
+        models = await live_models(s, provider, refresh=refresh)
+    except ProviderError as e:
+        return {"source": "default", "reason": e.code, "message": e.message, "models": defaults}
+    if models is None:
+        return {"source": "default", "reason": "no_models_api", "models": defaults}
+    return {"source": "live", "checked_at": int(s.model_cache[provider]["at"]), "models": models}
 
 
 @router.delete("/session/keys/{provider}")
 def delete_key(provider: str, s: SessionData = Depends(get_session)):
     s.keys.pop(provider, None)
+    s.model_cache.pop(provider, None)
     audit(s, "key_delete", provider=provider)
     return {"deleted": provider}
 
@@ -395,7 +418,7 @@ async def ask(body: AskBody, request: Request, s: SessionData = Depends(get_sess
             # Memory: the last N complete Q&A pairs, trimmed to fit the context window.
             pairs = _memory_pairs(prior)[-cfg.memory_window:] if cfg.memory_window else []
             ctx_text = "\n\n".join(f"[S{i + 1} p.{src['page']}] {src['text']}" for i, src in enumerate(sources))
-            budget = int((model_info(cfg.provider, cfg.model) or {}).get("context_window", 100000) * 0.8)
+            budget = int((session_model_info(s, cfg.provider, cfg.model) or {}).get("context_window", 100000) * 0.8)
             fixed = estimate_tokens(cfg.system_prompt + ctx_text + question) + cfg.max_tokens
             while pairs and fixed + sum(estimate_tokens(q.content + a.content) for q, a in pairs) > budget:
                 pairs = pairs[1:]
@@ -480,7 +503,7 @@ async def _summary(s: SessionData, doc: Document) -> dict:
     ask_json = ("Reply with JSON only: {\"summary\": \"150 to 300 words\", \"key_topics\": [up to 6 strings], "
                 "\"entities\": [up to 6 notable names]}.")
     system = "SUMMARY: You summarise documents accurately and only from the text given."
-    window = (model_info(cfg.provider, cfg.model) or {}).get("context_window", 100000)
+    window = (session_model_info(s, cfg.provider, cfg.model) or {}).get("context_window", 100000)
     chunks = doc.chunks
     total = sum(estimate_tokens(c.text) for c in chunks)
     ctx = [{"text": c.text, "page": c.page} for c in chunks[:40]]
