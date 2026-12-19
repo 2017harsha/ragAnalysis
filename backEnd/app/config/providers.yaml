@@ -163,6 +163,8 @@ providers:
         price_out: 0
 
 # Embedding models. "local" needs no key and runs in the backend process.
+# Checked 2026-12-19: Google shut down text-embedding-004 on 2026-01-14;
+# gemini-embedding-001 shuts down 2028-05-14. OpenAI text-embedding-3-small is active.
 embeddings:
   - id: "local:hashing-1024"
     label: Local hashing (offline, no key)
@@ -170,8 +172,11 @@ embeddings:
   - id: "openai:text-embedding-3-small"
     label: OpenAI text-embedding-3-small
     provider: openai
-  - id: "gemini:text-embedding-004"
-    label: Gemini text-embedding-004
+  - id: "gemini:gemini-embedding-2"
+    label: Gemini Embedding 2
+    provider: gemini
+  - id: "gemini:gemini-embedding-001"
+    label: Gemini Embedding 001 (text only)
     provider: gemini
   - id: "ollama:nomic-embed-text"
     label: Ollama nomic-embed-text (local)

@@ -421,7 +421,10 @@ class GeminiProvider(Provider):
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         headers = {"x-goog-api-key": self.key or ""}
-        reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}} for t in texts]
+        # One request per text, so each text gets its own vector. Gemini returns 3072
+        # dimensions by default; 768 keeps the in-memory index small with little loss.
+        reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}, "outputDimensionality": 768}
+                for t in texts]
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             resp = await client.post(f"{self.base}/models/{model}:batchEmbedContents",
                                      json={"requests": reqs}, headers=headers)
