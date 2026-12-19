@@ -253,6 +253,7 @@ class OpenAIProvider(Provider):
         body = {"model": p.model, "messages": msgs, "stream": True,
                 "stream_options": {"include_usage": True}, "temperature": p.temperature,
                 "top_p": p.top_p, "max_completion_tokens": p.max_tokens}
+        body.update(self.extra_body(p))
         headers = {"Authorization": f"Bearer {self.key or ''}"}
         tokens_in = tokens_out = None
         try:
@@ -271,6 +272,9 @@ class OpenAIProvider(Provider):
         except httpx.TimeoutException as e:
             raise ProviderError("timeout", "The provider did not respond in time.") from e
         yield Delta(tokens_in=tokens_in, tokens_out=tokens_out)
+
+    def extra_body(self, p: ChatParams) -> dict:
+        return {}
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         headers = {"Authorization": f"Bearer {self.key or ''}"}
@@ -327,6 +331,11 @@ class GroqProvider(OpenAIProvider):
     """Groq serves an OpenAI-compatible chat API. It has no embeddings endpoint."""
     name = "groq"
     base = "https://api.groq.com/openai/v1"
+
+    def extra_body(self, p: ChatParams) -> dict:
+        # GPT-OSS models reason before answering, and reasoning tokens count
+        # against max_completion_tokens. Keep it short so the answer fits.
+        return {"reasoning_effort": "low"} if p.model.startswith("openai/gpt-oss") else {}
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         return await Provider.embed(self, texts, model)

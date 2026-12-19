@@ -288,9 +288,10 @@ async def put_key(provider: str, body: KeyBody, s: SessionData = Depends(get_ses
     if not pinfo or not pinfo.get("needs_key"):
         raise api_error(400, "no_key_needed", "This provider does not use an API key.")
     key = body.key.strip()
+    model = s.config.model if s.config.provider == provider else pinfo["models"][0]["id"]
     started = time.perf_counter()
     try:
-        await get_provider(provider, key).test(pinfo["models"][0]["id"])
+        await get_provider(provider, key).test(model)
     except ProviderError as e:
         raise provider_http_error(e)
     s.keys[provider] = {"token": fernet().encrypt(key.encode()), "last4": key[-4:]}
