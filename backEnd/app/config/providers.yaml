@@ -23,63 +23,106 @@ providers:
     label: Anthropic
     description: Claude models
     needs_key: true
-    # Some newer Claude models accept temperature or top_p, not both.
-    # The adapter sends top_p only when it is below 1.0.
-    capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    # Claude Opus 4.7 and later reject temperature, top_p and top_k, and always
+    # think before answering. The adapter sends none of them and asks for low effort.
+    capabilities: [max_tokens, stream]
+    # Checked 2026-12-19 against platform.claude.com/docs/en/models/overview.
+    # With a key saved, the dropdown shows the live list from the Models API instead.
     models:
       - id: claude-sonnet-5-5
         label: Claude Sonnet 5.5
-        context_window: 200000
+        context_window: 1000000
         max_output_tokens: 4096
-        price_in:
-        price_out:
+        price_in: 2
+        price_out: 10
       - id: claude-opus-5-5
         label: Claude Opus 5.5
-        context_window: 200000
+        context_window: 1000000
         max_output_tokens: 4096
-        price_in:
-        price_out:
+        price_in: 4
+        price_out: 20
       - id: claude-haiku-5-5
         label: Claude Haiku 5.5
-        context_window: 200000
+        context_window: 1000000
         max_output_tokens: 4096
         price_in:
         price_out:
+      - id: claude-fable-5-2
+        label: Claude Fable 5.2
+        context_window: 1000000
+        max_output_tokens: 4096
+        price_in: 8
+        price_out: 40
 
   openai:
     label: OpenAI
     description: GPT models
     needs_key: true
-    capabilities: [temperature, top_p, max_tokens, stream]
+    # GPT-5 and later reason first and reject temperature/top_p in Chat Completions;
+    # the adapter asks for low reasoning effort. GPT-4.x (shut down 2027-01-14) still gets them.
+    capabilities: [max_tokens, stream]
+    # Checked 2026-12-19 against developers.openai.com/api/docs/models.
     models:
-      - id: gpt-4.1
-        label: GPT-4.1
-        context_window: 128000
+      - id: gpt-6.2-sol
+        label: GPT-6.2 Sol
+        context_window: 1050000
         max_output_tokens: 4096
-        price_in:
-        price_out:
-      - id: gpt-4.1-mini
-        label: GPT-4.1 mini
-        context_window: 128000
+        price_in: 2
+        price_out: 10
+      - id: gpt-6.1-terra
+        label: GPT-6.1 Terra
+        context_window: 1050000
         max_output_tokens: 4096
-        price_in:
-        price_out:
+        price_in: 1
+        price_out: 5
+      - id: gpt-6-luna
+        label: GPT-6 Luna
+        context_window: 1050000
+        max_output_tokens: 4096
+        price_in: 0.1
+        price_out: 0.5
+      - id: gpt-6.3-astra
+        label: GPT-6.3 Astra
+        context_window: 1050000
+        max_output_tokens: 4096
+        price_in: 8
+        price_out: 40
 
   gemini:
     label: Google Gemini
     description: Gemini models
     needs_key: true
     capabilities: [temperature, top_p, top_k, max_tokens, stream]
+    # Checked 2026-12-19 against ai.google.dev/gemini-api/docs/models. Gemini 2.5 now
+    # routes to newer models. Gemini Helium works on the free tier; Gemini Neon does not.
     models:
-      - id: gemini-2.5-flash
-        label: Gemini 2.5 Flash
-        context_window: 1000000
+      - id: gemini-helium
+        label: Gemini Helium
+        context_window: 1048576
+        max_output_tokens: 4096
+        price_in: 1.5
+        price_out: 7.5
+      - id: gemini-3.8-flash
+        label: Gemini 3.8 Flash
+        context_window: 1048576
         max_output_tokens: 4096
         price_in:
         price_out:
-      - id: gemini-2.5-pro
-        label: Gemini 2.5 Pro
-        context_window: 1000000
+      - id: gemini-3.5-flash-lite
+        label: Gemini 3.5 Flash-Lite
+        context_window: 1048576
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: gemini-4-neon
+        label: Gemini Neon (paid tier)
+        context_window: 1048576
+        max_output_tokens: 4096
+        price_in: 3
+        price_out: 15
+      - id: gemini-4-carbon
+        label: Gemini Carbon (paid tier)
+        context_window: 1048576
         max_output_tokens: 4096
         price_in:
         price_out:
@@ -90,25 +133,21 @@ providers:
     needs_key: true
     # OpenAI-compatible API; Groq does not accept top_k.
     capabilities: [temperature, top_p, max_tokens, stream]
+    # Checked 2026-12-19. Groq retires models often; see console.groq.com/docs/deprecations.
+    # The Llama 3.x models were shut down for free/developer keys on 2026-08-16.
     models:
-      - id: llama-3.3-70b-versatile
-        label: Llama 3.3 70B Versatile
-        context_window: 131072
-        max_output_tokens: 4096
-        price_in:
-        price_out:
-      - id: llama-3.1-8b-instant
-        label: Llama 3.1 8B Instant
-        context_window: 131072
-        max_output_tokens: 4096
-        price_in:
-        price_out:
       - id: openai/gpt-oss-120b
         label: GPT-OSS 120B
         context_window: 131072
         max_output_tokens: 4096
-        price_in:
-        price_out:
+        price_in: 0.33
+        price_out: 0.71
+      - id: openai/gpt-oss-20b
+        label: GPT-OSS 20B
+        context_window: 131072
+        max_output_tokens: 4096
+        price_in: 0.17
+        price_out: 0.36
 
   ollama:
     label: Ollama
@@ -124,6 +163,8 @@ providers:
         price_out: 0
 
 # Embedding models. "local" needs no key and runs in the backend process.
+# Checked 2026-12-19: Google shut down text-embedding-004 on 2026-01-14;
+# gemini-embedding-001 shuts down 2028-05-14. OpenAI text-embedding-3-small is active.
 embeddings:
   - id: "local:hashing-1024"
     label: Local hashing (offline, no key)
@@ -131,8 +172,11 @@ embeddings:
   - id: "openai:text-embedding-3-small"
     label: OpenAI text-embedding-3-small
     provider: openai
-  - id: "gemini:text-embedding-004"
-    label: Gemini text-embedding-004
+  - id: "gemini:gemini-embedding-2"
+    label: Gemini Embedding 2
+    provider: gemini
+  - id: "gemini:gemini-embedding-001"
+    label: Gemini Embedding 001 (text only)
     provider: gemini
   - id: "ollama:nomic-embed-text"
     label: Ollama nomic-embed-text (local)

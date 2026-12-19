@@ -239,3 +239,43 @@ def test_keys_never_echoed(client):
     s.keys["openai"] = {"token": fernet().encrypt(b"sk-test-1234567890abcdef"), "last4": "cdef"}
     body = client.get("/api/session/keys").text
     assert "sk-test" not in body and "cdef" in body
+
+
+def test_models_list_live_and_fallback(client, monkeypatch):
+    """The dropdown shows the provider's live list when a key is saved, and the
+    providers.yaml list (marked as default) when there is no key or the call fails."""
+    from app import providers as P
+
+    start(client, "modeluser", "models@example.com")
+    r = client.get("/api/session/providers/groq/models").json()
+    assert r["source"] == "default" and r["reason"] == "no_key" and r["models"]
+
+    async def fake_list(self):
+        return [{"id": "qwen/qwen3.8-27b", "label": "qwen/qwen3.8-27b", "context_window": 131072,
+                 "max_output_tokens": 16384}, {"id": "openai/gpt-oss-120b", "label": "x"}]
+    monkeypatch.setattr(P.GroqProvider, "list_models", fake_list)
+    r = client.put("/api/session/keys/groq", json={"key": "gsk_test_1234567890"}, headers=H)
+    assert r.status_code == 200 and r.json()["model_count"] == 2
+    r = client.get("/api/session/providers/groq/models").json()
+    assert r["source"] == "live"
+    assert [m["id"] for m in r["models"]] == ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]  # yaml models first
+    assert r["models"][0]["label"] == "GPT-OSS 120B" and r["models"][0]["price_in"] == 0.33
+    # A live-only model is accepted by the config, and its limits come from the live list.
+    r = client.put("/api/session/config", json={"provider": "groq", "model": "qwen/qwen3.8-27b"}, headers=H)
+    assert r.status_code == 200
+
+    async def failing_list(self):
+        raise P.ProviderError("invalid_key", "Invalid API Key")
+    monkeypatch.setattr(P.GroqProvider, "list_models", failing_list)
+    r = client.put("/api/session/keys/groq", json={"key": "gsk_bad_1234567890"}, headers=H)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_key"
+
+
+def test_model_filter_drops_non_chat_models():
+    from app.providers import _NON_CHAT
+
+    for mid in ["text-embedding-3-small", "whisper-large-v3", "gpt-realtime-2.1", "gemini-3.8-flash-tts",
+                "meta-llama/llama-prompt-guard-2-22m", "gpt-image-2.6-flare", "canopylabs/orpheus-v1-english"]:
+        assert _NON_CHAT.search(mid), mid
+    for mid in ["gpt-6.2-sol", "gemini-helium", "claude-opus-5-5", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
+        assert not _NON_CHAT.search(mid), mid

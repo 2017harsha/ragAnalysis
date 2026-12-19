@@ -108,6 +108,8 @@ class SessionData:
     last_seen: float
     configs: list[RagConfig] = field(default_factory=lambda: [RagConfig()])
     keys: dict[str, dict] = field(default_factory=dict)  # provider -> {token, last4}
+    # provider -> {"at": epoch seconds, "models": [...]}: live model lists from each provider
+    model_cache: dict[str, dict] = field(default_factory=dict)
     documents: dict[str, Document] = field(default_factory=dict)
     active_document_id: str | None = None
     chats: dict[str, list[Message]] = field(default_factory=dict)  # doc id -> messages

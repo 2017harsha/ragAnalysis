@@ -23,6 +23,8 @@ export type Provider = {
   id: string; label: string; description: string; needs_key: boolean; capabilities: string[];
   models: { id: string; label: string; max_output_tokens: number; priced: boolean }[];
 };
+export type ModelOption = { id: string; label: string; context_window: number | null; max_output_tokens: number; price_in: number | null; price_out: number | null };
+export type ModelList = { source: "live" | "default"; reason?: string; message?: string; checked_at?: number; models: ModelOption[] };
 export type Catalog = { providers: Provider[]; embeddings: { id: string; label: string; provider: string }[]; default_system_prompt: string };
 
 export type Source = { chunk_index: number; page: number; score: number; text: string; tag?: string };
@@ -75,7 +77,8 @@ export const api = {
 
   providers: () => req<Catalog>("GET", "/providers"),
   keys: () => req<{ keys: Record<string, { last4: string | null; source: string }> }>("GET", "/session/keys"),
-  putKey: (provider: string, key: string) => req<{ last4: string; latency_ms: number }>("PUT", `/session/keys/${provider}`, { key }),
+  models: (provider: string, refresh = false) => req<ModelList>("GET", `/session/providers/${provider}/models${refresh ? "?refresh=true" : ""}`),
+  putKey: (provider: string, key: string) => req<{ last4: string; latency_ms: number; model_count: number }>("PUT", `/session/keys/${provider}`, { key }),
   deleteKey: (provider: string) => req("DELETE", `/session/keys/${provider}`),
   testKey: (provider: string) => req<{ ok: boolean; latency_ms: number }>("POST", `/session/keys/${provider}/test`),
 

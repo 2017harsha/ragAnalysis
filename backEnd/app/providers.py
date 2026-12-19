@@ -112,6 +112,41 @@ async def _iter_sse(resp: httpx.Response) -> AsyncIterator[dict]:
                     continue
 
 
+async def _stream_events(client: httpx.AsyncClient, url: str, body: dict, headers: dict,
+                         optional: dict[str, str] | None = None) -> AsyncIterator[dict]:
+    """POST and yield SSE events. If the provider rejects the request with a 400
+    that names one of the optional fields (key -> regex), drop that field and retry.
+    Newer models often refuse sampling or reasoning settings that older ones accept."""
+    body = dict(body)
+    optional = dict(optional or {})
+    while True:
+        async with client.stream("POST", url, json=body, headers=headers) as resp:
+            if resp.status_code >= 400:
+                text = (await resp.aread()).decode()
+                drop = [k for k, rx in optional.items() if k in body and re.search(rx, text, re.I)] \
+                    if resp.status_code == 400 else []
+                if drop:
+                    for k in drop:
+                        body.pop(k, None)
+                        optional.pop(k, None)
+                    continue
+                _raise_for_status(resp, text)
+            async for ev in _iter_sse(resp):
+                yield ev
+            return
+
+
+def _model(id_: str, label: str | None = None, context_window: int | None = None,
+           max_output_tokens: int | None = None) -> dict:
+    return {"id": id_, "label": label or id_, "context_window": context_window,
+            "max_output_tokens": max_output_tokens}
+
+
+_NON_CHAT = re.compile(r"embed|whisper|tts|transcri|audio|realtime|image|imagen|dall-e|moderation|"
+                       r"speech|live|guard|safeguard|orpheus|veo|lyria|genie|omni|banana|aqa|"
+                       r"computer-use|robotics|search|codex|deep-research|cyber|instruct|babbage|davinci", re.I)
+
+
 class Provider:
     name = "base"
 
@@ -125,9 +160,23 @@ class Provider:
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         raise ProviderError("provider_error", f"{self.name} has no embedding API")
 
+    async def list_models(self) -> list[dict] | None:
+        """Chat models this key can use right now, from the provider's own models
+        API. None means the provider has no such API. Raises ProviderError."""
+        return None
+
+    async def _get_json(self, url: str, headers: dict | None = None, params: dict | None = None) -> dict:
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+                resp = await client.get(url, headers=headers or {}, params=params)
+                _raise_for_status(resp)
+                return resp.json()
+        except httpx.TimeoutException as e:
+            raise ProviderError("timeout", "The provider did not respond in time.") from e
+
     async def test(self, model: str) -> None:
         """Cheapest possible call; raises ProviderError on failure."""
-        p = ChatParams(model=model, temperature=0, top_p=1, top_k=1, max_tokens=8,
+        p = ChatParams(model=model, temperature=0, top_p=1, top_k=1, max_tokens=64,
                        system="Reply with OK.", messages=[{"role": "user", "content": "ping"}])
         async for _ in self.chat(p):
             pass
@@ -212,36 +261,37 @@ class AnthropicProvider(Provider):
     url = "https://api.anthropic.com/v1/messages"
 
     async def chat(self, p: ChatParams) -> AsyncIterator[Delta]:
+        # Current Claude models (Opus 4.7 and later) reject temperature, top_p and
+        # top_k, and always think; thinking counts against max_tokens, so ask for
+        # low effort. Older models that refuse effort get it dropped on retry.
         body = {"model": p.model, "max_tokens": p.max_tokens, "system": p.system,
-                "messages": p.messages, "stream": True}
-        # Some newer Claude models reject temperature and top_p together.
-        if p.top_p < 1.0:
-            body["top_p"] = p.top_p
-        else:
-            body["temperature"] = min(p.temperature, 1.0)
-        if p.top_k:
-            body["top_k"] = p.top_k
+                "messages": p.messages, "stream": True, "output_config": {"effort": "low"}}
         headers = {"x-api-key": self.key or "", "anthropic-version": "2023-06-01",
                    "content-type": "application/json"}
         tokens_in = tokens_out = None
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                async with client.stream("POST", self.url, json=body, headers=headers) as resp:
-                    if resp.status_code >= 400:
-                        _raise_for_status(resp, (await resp.aread()).decode())
-                    async for ev in _iter_sse(resp):
-                        t = ev.get("type")
-                        if t == "message_start":
-                            tokens_in = ev["message"].get("usage", {}).get("input_tokens")
-                        elif t == "content_block_delta" and ev["delta"].get("type") == "text_delta":
-                            yield Delta(text=ev["delta"]["text"])
-                        elif t == "message_delta":
-                            tokens_out = ev.get("usage", {}).get("output_tokens")
-                        elif t == "error":
-                            raise ProviderError("provider_error", ev.get("error", {}).get("message", "error"))
+                async for ev in _stream_events(client, self.url, body, headers,
+                                               {"output_config": r"output_config|effort"}):
+                    t = ev.get("type")
+                    if t == "message_start":
+                        tokens_in = ev["message"].get("usage", {}).get("input_tokens")
+                    elif t == "content_block_delta" and ev["delta"].get("type") == "text_delta":
+                        yield Delta(text=ev["delta"]["text"])
+                    elif t == "message_delta":
+                        tokens_out = ev.get("usage", {}).get("output_tokens")
+                    elif t == "error":
+                        raise ProviderError("provider_error", ev.get("error", {}).get("message", "error"))
         except httpx.TimeoutException as e:
             raise ProviderError("timeout", "The provider did not respond in time.") from e
         yield Delta(tokens_in=tokens_in, tokens_out=tokens_out)
+
+    async def list_models(self) -> list[dict]:
+        headers = {"x-api-key": self.key or "", "anthropic-version": "2023-06-01"}
+        data = await self._get_json("https://api.anthropic.com/v1/models", headers,
+                                    {"limit": 1000, "lifecycle[]": "active"})
+        return [_model(m["id"], m.get("display_name"), m.get("max_input_tokens"), m.get("max_tokens"))
+                for m in data.get("data", []) if m.get("lifecycle", "active") == "active"]
 
 
 class OpenAIProvider(Provider):
@@ -251,26 +301,46 @@ class OpenAIProvider(Provider):
     async def chat(self, p: ChatParams) -> AsyncIterator[Delta]:
         msgs = [{"role": "system", "content": p.system}] + p.messages
         body = {"model": p.model, "messages": msgs, "stream": True,
-                "stream_options": {"include_usage": True}, "temperature": p.temperature,
-                "top_p": p.top_p, "max_completion_tokens": p.max_tokens}
+                "stream_options": {"include_usage": True}, "max_completion_tokens": p.max_tokens}
+        body.update(self.extra_body(p))
         headers = {"Authorization": f"Bearer {self.key or ''}"}
         tokens_in = tokens_out = None
+        optional = {"temperature": r"temperature", "top_p": r"top_p",
+                    "reasoning_effort": r"reasoning_effort|reasoning\.effort|reasoning"}
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                async with client.stream("POST", f"{self.base}/chat/completions", json=body, headers=headers) as resp:
-                    if resp.status_code >= 400:
-                        _raise_for_status(resp, (await resp.aread()).decode())
-                    async for ev in _iter_sse(resp):
-                        for ch in ev.get("choices") or []:
-                            text = (ch.get("delta") or {}).get("content")
-                            if text:
-                                yield Delta(text=text)
-                        if ev.get("usage"):
-                            tokens_in = ev["usage"].get("prompt_tokens")
-                            tokens_out = ev["usage"].get("completion_tokens")
+                async for ev in _stream_events(client, f"{self.base}/chat/completions", body, headers, optional):
+                    for ch in ev.get("choices") or []:
+                        text = (ch.get("delta") or {}).get("content")
+                        if text:
+                            yield Delta(text=text)
+                    if ev.get("usage"):
+                        tokens_in = ev["usage"].get("prompt_tokens")
+                        tokens_out = ev["usage"].get("completion_tokens")
         except httpx.TimeoutException as e:
             raise ProviderError("timeout", "The provider did not respond in time.") from e
         yield Delta(tokens_in=tokens_in, tokens_out=tokens_out)
+
+    def extra_body(self, p: ChatParams) -> dict:
+        # GPT-4.x and older take sampling settings. Newer OpenAI models reason
+        # first (reasoning tokens count against the limit) and reject sampling.
+        if re.match(r"gpt-(3|4)", p.model):
+            return {"temperature": p.temperature, "top_p": p.top_p}
+        return {"reasoning_effort": "low"}
+
+    async def list_models(self) -> list[dict]:
+        data = await self._get_json(f"{self.base}/models", {"Authorization": f"Bearer {self.key or ''}"})
+        now = time.time()
+        out = []
+        for m in data.get("data", []):
+            mid = m["id"]
+            if not re.match(r"(gpt-|chatgpt-|o\d)", mid) or _NON_CHAT.search(mid) or re.search(r"-pro\b", mid):
+                continue
+            shutdown = m.get("shutdown_date")
+            if isinstance(shutdown, (int, float)) and shutdown < now:
+                continue
+            out.append(_model(mid))
+        return sorted(out, key=lambda x: x["id"], reverse=True)
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         headers = {"Authorization": f"Bearer {self.key or ''}"}
@@ -289,33 +359,72 @@ class GeminiProvider(Provider):
     async def chat(self, p: ChatParams) -> AsyncIterator[Delta]:
         contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
                     for m in p.messages]
+        gen = {"temperature": p.temperature, "topP": p.top_p, "topK": p.top_k, "maxOutputTokens": p.max_tokens}
         body = {"contents": contents, "systemInstruction": {"parts": [{"text": p.system}]},
-                "generationConfig": {"temperature": p.temperature, "topP": p.top_p, "topK": p.top_k,
-                                     "maxOutputTokens": p.max_tokens}}
+                "generationConfig": gen}
+        # Gemini 3 and later think first, and thinking counts against maxOutputTokens.
+        think = not p.model.startswith(("gemini-1", "gemini-2"))
         headers = {"x-goog-api-key": self.key or ""}
         url = f"{self.base}/models/{p.model}:streamGenerateContent?alt=sse"
         tokens_in = tokens_out = None
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                async with client.stream("POST", url, json=body, headers=headers) as resp:
-                    if resp.status_code >= 400:
-                        _raise_for_status(resp, (await resp.aread()).decode())
-                    async for ev in _iter_sse(resp):
-                        for cand in ev.get("candidates") or []:
-                            for part in (cand.get("content") or {}).get("parts") or []:
-                                if part.get("text"):
-                                    yield Delta(text=part["text"])
-                        um = ev.get("usageMetadata")
-                        if um:
-                            tokens_in = um.get("promptTokenCount", tokens_in)
-                            tokens_out = um.get("candidatesTokenCount", tokens_out)
+                async for ev in self._stream(client, url, body, headers, think):
+                    for cand in ev.get("candidates") or []:
+                        for part in (cand.get("content") or {}).get("parts") or []:
+                            if part.get("text"):
+                                yield Delta(text=part["text"])
+                    um = ev.get("usageMetadata")
+                    if um:
+                        tokens_in = um.get("promptTokenCount", tokens_in)
+                        tokens_out = um.get("candidatesTokenCount", tokens_out)
         except httpx.TimeoutException as e:
             raise ProviderError("timeout", "The provider did not respond in time.") from e
         yield Delta(tokens_in=tokens_in, tokens_out=tokens_out)
 
+    async def _stream(self, client, url: str, body: dict, headers: dict, think: bool) -> AsyncIterator[dict]:
+        """Ask for a low thinking level; if the model refuses it, retry without."""
+        attempts = []
+        if think:
+            attempts.append({"thinkingConfig": {"thinkingLevel": "low"}})
+        attempts.append({})
+        last: ProviderError | None = None
+        for extra in attempts:
+            b = {**body, "generationConfig": {**body["generationConfig"], **extra}}
+            try:
+                async for ev in _stream_events(client, url, b, headers):
+                    yield ev
+                return
+            except ProviderError as e:
+                if e.code != "provider_error" or not re.search(r"think", e.message, re.I):
+                    raise
+                last = e
+        if last:
+            raise last
+
+    async def list_models(self) -> list[dict]:
+        headers = {"x-goog-api-key": self.key or ""}
+        out, token = [], None
+        while True:
+            params = {"pageSize": 1000, **({"pageToken": token} if token else {})}
+            data = await self._get_json(f"{self.base}/models", headers, params)
+            for m in data.get("models", []):
+                mid = m.get("name", "").removeprefix("models/")
+                if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                    continue
+                if _NON_CHAT.search(mid) or not mid.startswith("gemini") or "deprecat" in (m.get("description") or "").lower():
+                    continue
+                out.append(_model(mid, m.get("displayName"), m.get("inputTokenLimit"), m.get("outputTokenLimit")))
+            token = data.get("nextPageToken")
+            if not token:
+                return out
+
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         headers = {"x-goog-api-key": self.key or ""}
-        reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}} for t in texts]
+        # One request per text, so each text gets its own vector. Gemini returns 3072
+        # dimensions by default; 768 keeps the in-memory index small with little loss.
+        reqs = [{"model": f"models/{model}", "content": {"parts": [{"text": t}]}, "outputDimensionality": 768}
+                for t in texts]
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             resp = await client.post(f"{self.base}/models/{model}:batchEmbedContents",
                                      json={"requests": reqs}, headers=headers)
@@ -327,6 +436,20 @@ class GroqProvider(OpenAIProvider):
     """Groq serves an OpenAI-compatible chat API. It has no embeddings endpoint."""
     name = "groq"
     base = "https://api.groq.com/openai/v1"
+
+    def extra_body(self, p: ChatParams) -> dict:
+        body = {"temperature": p.temperature, "top_p": p.top_p}
+        if p.model.startswith("openai/gpt-oss"):
+            # GPT-OSS reasons first; reasoning tokens count against the limit.
+            body["reasoning_effort"] = "low"
+        return body
+
+    async def list_models(self) -> list[dict]:
+        data = await self._get_json(f"{self.base}/models", {"Authorization": f"Bearer {self.key or ''}"})
+        return sorted((_model(m["id"], None, m.get("context_window"), m.get("max_completion_tokens"))
+                       for m in data.get("data", [])
+                       if m.get("active", True) and not _NON_CHAT.search(m["id"])),
+                      key=lambda x: x["id"])
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         return await Provider.embed(self, texts, model)
@@ -365,6 +488,14 @@ class OllamaProvider(Provider):
         except httpx.TimeoutException as e:
             raise ProviderError("timeout", "Ollama did not respond in time.") from e
         yield Delta(tokens_in=tokens_in, tokens_out=tokens_out)
+
+    async def list_models(self) -> list[dict]:
+        try:
+            data = await self._get_json(f"{self.base}/api/tags")
+        except httpx.ConnectError as e:
+            raise ProviderError("provider_error", f"Cannot reach Ollama at {self.base}. Is it running?") from e
+        return [_model(m["name"], f"{m['name']} (local)") for m in data.get("models", [])
+                if "embed" not in m["name"]]
 
     async def embed(self, texts: list[str], model: str) -> np.ndarray:
         try:
