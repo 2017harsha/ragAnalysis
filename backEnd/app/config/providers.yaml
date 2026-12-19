@@ -84,6 +84,32 @@ providers:
         price_in:
         price_out:
 
+  groq:
+    label: Groq
+    description: Fast open models
+    needs_key: true
+    # OpenAI-compatible API; Groq does not accept top_k.
+    capabilities: [temperature, top_p, max_tokens, stream]
+    models:
+      - id: llama-3.3-70b-versatile
+        label: Llama 3.3 70B Versatile
+        context_window: 131072
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: llama-3.1-8b-instant
+        label: Llama 3.1 8B Instant
+        context_window: 131072
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+      - id: openai/gpt-oss-120b
+        label: GPT-OSS 120B
+        context_window: 131072
+        max_output_tokens: 4096
+        price_in:
+        price_out:
+
   ollama:
     label: Ollama
     description: Local, private

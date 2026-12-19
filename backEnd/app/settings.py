@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     company_openai_key: str = ""
     company_anthropic_key: str = ""
     company_gemini_key: str = ""
+    company_groq_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
 
     cors_origins: str = "http://localhost:5173"

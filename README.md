@@ -13,7 +13,7 @@ A working prototype of the RAG Parameter Lab.
 **Prototype choices:**
 - **No sign-in code.** The start screen asks only for a username and email; the email isn't verified. Email OTP sign-in is planned for go-live.
 - **Session-only data.** Documents, keys, chats and reports are held in the backend's memory. They are deleted when you log out, after 30 minutes idle, after 8 hours, or when the backend restarts. Nothing is written to disk.
-- **Works offline.** The default **Demo (offline)** provider and **Local hashing** embeddings need no API key, so you can try the whole flow straight away. Add an Anthropic, OpenAI or Gemini key (or run Ollama) to test real models.
+- **Works offline.** The default **Demo (offline)** provider and **Local hashing** embeddings need no API key, so you can try the whole flow straight away. Add an Anthropic, OpenAI, Gemini or Groq key (or run Ollama) to test real models.
 
 ```
 Software/
@@ -25,7 +25,7 @@ Software/
       security.py        signed cookie, CSRF header check, key encryption, log redaction
       rag_config.py      parameter ranges and defaults
       ingest.py          extract (PDF/DOCX/TXT/MD), chunk, embed, retrieve (similarity / MMR)
-      providers.py       Demo, Anthropic, OpenAI, Gemini, Ollama adapters + local embeddings
+      providers.py       Demo, Anthropic, OpenAI, Gemini, Groq, Ollama adapters + local embeddings
       services.py        indexing, key lookup, audit log
       report_pdf.py      PDF report (ReportLab, built in memory)
       config/providers.yaml   models, capabilities, prices
@@ -168,7 +168,7 @@ Copy `backEnd/.env.example` to `backEnd/.env` to change settings. Everything has
 | `SESSION_MAX_HOURS` | 8 | Maximum session length |
 | `MAX_UPLOAD_MB` | 20 | Upload size limit |
 | `MAX_DOCUMENTS_PER_SESSION` | 3 | Documents per session |
-| `COMPANY_ANTHROPIC_KEY` and the OpenAI / Gemini equivalents | empty | Optional shared key, used when a user has not added their own |
+| `COMPANY_ANTHROPIC_KEY` and the OpenAI / Gemini / Groq equivalents | empty | Optional shared key, used when a user has not added their own |
 | `OLLAMA_BASE_URL` | http://localhost:11434 | Local Ollama server |
 | `CORS_ORIGINS` | http://localhost:5173 | Allowed frontend origins |
 
